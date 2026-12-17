@@ -73,7 +73,14 @@ jobs:
 
             # Render .env atomically from GitHub Environment secrets (values safely JSON-quoted).
             python3 - <<'PY'
-            import json, os
+            import os
+
+            def clean(value):
+                value = (value or "").strip()
+                for _ in range(2):
+                    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+                        value = value[1:-1].strip()
+                return value
 
             env_path = ".env"
             old_tag = ""
@@ -81,19 +88,19 @@ jobs:
                 for line in open(env_path):
                     line = line.strip()
                     if line.startswith("JOBHUNTER_IMAGE_TAG="):
-                        old_tag = line.split("=", 1)[1].strip().strip('"')
+                        old_tag = clean(line.split("=", 1)[1])
 
-            tag = os.environ.get("JOBHUNTER_IMAGE_TAG") or old_tag or "main"
+            tag = clean(os.environ.get("JOBHUNTER_IMAGE_TAG")) or old_tag or "main"
             values = {
-                "PREFECT_SERVER_API_AUTH_STRING": os.environ["PREFECT_SERVER_API_AUTH_STRING"],
-                "PREFECT_API_AUTH_STRING": os.environ["PREFECT_API_AUTH_STRING"],
-                "PREFECT_UI_API_URL": os.environ["PREFECT_UI_API_URL"],
+                "PREFECT_SERVER_API_AUTH_STRING": clean(os.environ["PREFECT_SERVER_API_AUTH_STRING"]),
+                "PREFECT_API_AUTH_STRING": clean(os.environ["PREFECT_API_AUTH_STRING"]),
+                "PREFECT_UI_API_URL": clean(os.environ["PREFECT_UI_API_URL"]),
                 "JOBHUNTER_IMAGE_TAG": tag,
             }
             fd = os.open(env_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w") as f:
                 for key, value in values.items():
-                    f.write(f"{key}={json.dumps(value)}\n")
+                    f.write(f"{key}={value}\n")
             os.chmod(env_path, 0o600)
             print(f"Rendered .env (image tag: {tag})")
             PY
