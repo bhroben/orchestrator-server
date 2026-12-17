@@ -18,5 +18,5 @@ jobs:
 
       - name: Test SSH connection
         run: |
-          ssh -o StrictHostKeyChecking=no -i /tmp/github_actions_key \
+          ssh -p ${{ secrets.VPS_PORT || 22 }} -o StrictHostKeyChecking=no -i /tmp/github_actions_key \
           ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }} "echo 'SSH connection successful'"

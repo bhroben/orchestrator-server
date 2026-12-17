@@ -45,6 +45,7 @@ jobs:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
           source: "docker-compose.yml,Caddyfile"
           target: "/home/${{ secrets.VPS_USER }}/orchestrator-server/"
           overwrite: true
@@ -63,6 +64,7 @@ jobs:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
           envs: PREFECT_SERVER_API_AUTH_STRING,PREFECT_API_AUTH_STRING,PREFECT_UI_API_URL,JOBHUNTER_IMAGE_TAG,GHCR_PAT,GHCR_USER
           timeout: 120s
           script: |
