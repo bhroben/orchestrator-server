@@ -137,6 +137,22 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  prefect-init:
+    image: prefecthq/prefect:3-latest
+    env_file:
+      - .env
+    depends_on:
+      prefect-api:
+        condition: service_healthy
+    environment:
+      PREFECT_API_URL: http://prefect-api:4200/api
+    command: prefect work-pool create --type process --overwrite local-pool
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
   jobhunter-worker-local:
     image: ghcr.io/bhroben/jobhunter_backend:${JOBHUNTER_IMAGE_TAG:-main}
     env_file:
@@ -147,6 +163,8 @@ services:
     depends_on:
       prefect-api:
         condition: service_healthy
+      prefect-init:
+        condition: service_completed_successfully
     deploy:
       resources:
         limits:
