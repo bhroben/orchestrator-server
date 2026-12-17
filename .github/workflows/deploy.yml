@@ -119,6 +119,19 @@ jobs:
             docker compose pull
             docker compose up -d --remove-orphans --pull always
 
+            # Compose does not always recreate containers when only .env changes;
+            # force-recreate the auth/config dependent services.
+            docker compose up -d --force-recreate --no-deps prefect-api
+            for _ in $(seq 1 30); do
+              cid=$(docker compose ps -q prefect-api || true)
+              if [ -n "$cid" ]; then
+                st=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$cid" 2>/dev/null || echo starting)
+                [ "$st" = "healthy" ] && break
+              fi
+              sleep 2
+            done
+            docker compose up -d --force-recreate --no-deps prefect-background jobhunter-worker-local caddy
+
             # Wait for Prefect API container health.
             healthy=0
             for _ in $(seq 1 45); do
