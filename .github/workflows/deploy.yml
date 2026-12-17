@@ -105,6 +105,9 @@ jobs:
             print(f"Rendered .env (image tag: {tag})")
             PY
 
+            # Do not let exported action env vars override values in .env for Compose.
+            unset PREFECT_SERVER_API_AUTH_STRING PREFECT_API_AUTH_STRING PREFECT_UI_API_URL JOBHUNTER_IMAGE_TAG
+
             # One-time migration away from host nginx/certbot (idempotent).
             if systemctl is-active --quiet nginx; then
               sudo systemctl disable --now nginx || true
