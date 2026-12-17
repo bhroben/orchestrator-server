@@ -24,6 +24,15 @@ jobs:
       - name: Checkout repo
         uses: actions/checkout@v4
 
+      - name: Create placeholder .env for validation
+        run: |
+          cat > .env <<'EOF'
+          PREFECT_SERVER_API_AUTH_STRING=admin:pass
+          PREFECT_API_AUTH_STRING=admin:pass
+          PREFECT_UI_API_URL=https://example.invalid/api
+          JOBHUNTER_IMAGE_TAG=main
+          EOF
+
       - name: Validate docker-compose.yml
         run: docker compose -f docker-compose.yml config -q
 
