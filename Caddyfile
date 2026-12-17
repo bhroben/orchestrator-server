@@ -1,0 +1,11 @@
+{$PREFECT_DOMAIN:prefect-server.duckdns.org} {
+    encode gzip
+
+    reverse_proxy prefect-api:4200
+
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "SAMEORIGIN"
+    }
+}

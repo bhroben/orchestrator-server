@@ -4,34 +4,131 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "jobhunter_backend image tag (empty = keep current VPS tag)"
+        required: false
+        default: ""
+  repository_dispatch:
+    types: [app-image-updated]
+
+concurrency:
+  group: deploy-orchestrator
+  cancel-in-progress: false
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
 
-      - name: Copy docker-compose file to VPS
+      - name: Validate docker-compose.yml
+        run: docker compose -f docker-compose.yml config -q
+
+      - name: Validate Caddyfile
+        run: docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2 caddy validate --config /etc/caddy/Caddyfile
+
+      - name: Copy deployment files to VPS
         uses: appleboy/scp-action@v1
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.SSH_KEY }}
-          source: "prefect-compose.yml"
-          target: "~/prefect/"
+          source: "docker-compose.yml,Caddyfile"
+          target: "/home/${{ secrets.VPS_USER }}/orchestrator-server/"
+          overwrite: true
           timeout: 120s
 
       - name: Deploy on VPS
         uses: appleboy/ssh-action@v1.1.0
+        env:
+          PREFECT_SERVER_API_AUTH_STRING: ${{ secrets.PREFECT_SERVER_API_AUTH_STRING }}
+          PREFECT_API_AUTH_STRING: ${{ secrets.PREFECT_API_AUTH_STRING }}
+          PREFECT_UI_API_URL: https://prefect-server.duckdns.org/api
+          JOBHUNTER_IMAGE_TAG: ${{ github.event.client_payload.image_tag || github.event.inputs.image_tag || '' }}
+          GHCR_PAT: ${{ secrets.GHCR_PAT }}
+          GHCR_USER: ${{ github.actor }}
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.SSH_KEY }}
+          envs: PREFECT_SERVER_API_AUTH_STRING,PREFECT_API_AUTH_STRING,PREFECT_UI_API_URL,JOBHUNTER_IMAGE_TAG,GHCR_PAT,GHCR_USER
+          timeout: 120s
           script: |
-            docker login ghcr.io -u ${{ github.actor }} -p ${{ secrets.GHCR_PAT }}
-            cd ~/prefect
-            docker compose build --pull always
-            docker compose up -d --remove-orphans
+            set -euo pipefail
+            cd ~/orchestrator-server
+
+            # Render .env atomically from GitHub Environment secrets (values safely JSON-quoted).
+            python3 - <<'PY'
+            import json, os
+
+            env_path = ".env"
+            old_tag = ""
+            if os.path.exists(env_path):
+                for line in open(env_path):
+                    line = line.strip()
+                    if line.startswith("JOBHUNTER_IMAGE_TAG="):
+                        old_tag = line.split("=", 1)[1].strip().strip('"')
+
+            tag = os.environ.get("JOBHUNTER_IMAGE_TAG") or old_tag or "main"
+            values = {
+                "PREFECT_SERVER_API_AUTH_STRING": os.environ["PREFECT_SERVER_API_AUTH_STRING"],
+                "PREFECT_API_AUTH_STRING": os.environ["PREFECT_API_AUTH_STRING"],
+                "PREFECT_UI_API_URL": os.environ["PREFECT_UI_API_URL"],
+                "JOBHUNTER_IMAGE_TAG": tag,
+            }
+            fd = os.open(env_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                for key, value in values.items():
+                    f.write(f"{key}={json.dumps(value)}\n")
+            os.chmod(env_path, 0o600)
+            print(f"Rendered .env (image tag: {tag})")
+            PY
+
+            # One-time migration away from host nginx/certbot (idempotent).
+            if systemctl is-active --quiet nginx; then
+              sudo systemctl disable --now nginx || true
+            fi
+            if systemctl is-active --quiet certbot.timer; then
+              sudo systemctl disable --now certbot.timer || true
+            fi
+
+            echo "$GHCR_PAT" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+            docker compose pull
+            docker compose up -d --remove-orphans --pull always
+
+            # Wait for Prefect API container health.
+            healthy=0
+            for _ in $(seq 1 45); do
+              cid=$(docker compose ps -q prefect-api || true)
+              if [ -n "$cid" ]; then
+                status=$(docker inspect --format '{{.State.Health.Status}}' "$cid" 2>/dev/null || echo starting)
+                if [ "$status" = "healthy" ]; then healthy=1; break; fi
+              fi
+              sleep 2
+            done
+            if [ "$healthy" != "1" ]; then
+              echo "prefect-api did not become healthy in time"
+              docker compose ps
+              docker compose logs --tail=100 prefect-api
+              exit 1
+            fi
+
+            # Verify HTTPS through Caddy (200 or 401 both mean TLS + proxy are working).
+            code="000"
+            for _ in $(seq 1 30); do
+              code=$(curl -sS -o /dev/null -w '%{http_code}' https://prefect-server.duckdns.org/api/health || true)
+              if [ "$code" = "200" ] || [ "$code" = "401" ]; then break; fi
+              sleep 2
+            done
+            echo "HTTPS health status: $code"
+            if [ "$code" != "200" ] && [ "$code" != "401" ]; then
+              echo "HTTPS health check failed"
+              docker compose logs --tail=100 caddy
+              exit 1
+            fi
+
+            docker compose ps
             docker image prune -f

@@ -11,6 +11,33 @@ Docker Compose configuration for a Prefect server. It includes resource limits, 
 - **Prefect Background**: Handles scheduled runs and background tasks for the Prefect server.
 - **Local Worker**: Custom worker that polls the Prefect server and executes the actual flows.
 
+## Automated CI/CD deployment
+
+Pushes to `main` (and `repository_dispatch` events `app-image-updated` from
+`jobhunter_backend`) are deployed automatically by `.github/workflows/deploy.yml`:
+
+1. validates `docker-compose.yml` and `Caddyfile`,
+2. copies `docker-compose.yml` and `Caddyfile` to `~/orchestrator-server` on the VPS,
+3. renders `.env` from GitHub Actions secrets (`PREFECT_SERVER_API_AUTH_STRING`,
+   `PREFECT_API_AUTH_STRING`, `PREFECT_UI_API_URL`, `JOBHUNTER_IMAGE_TAG`),
+4. disables host `nginx`/`certbot` (one-time, replaced by the Caddy container),
+5. pulls and starts the stack, then checks the Prefect API and HTTPS health.
+
+HTTPS is handled by the `caddy` service: it obtains and renews Let's Encrypt
+certificates automatically for `prefect-server.duckdns.org` (override with
+`PREFECT_DOMAIN` in `.env`). The worker image tag is controlled by
+`JOBHUNTER_IMAGE_TAG` in `.env` (updated by `jobhunter_backend` CI via dispatch).
+
+Uptime Kuma is bound to `127.0.0.1:3001`; access it through an SSH tunnel:
+
+```bash
+ssh -L 3001:localhost:3001 vps
+# then open http://localhost:3001
+```
+
+For a fresh VM, run `scripts/bootstrap-vps.sh` once (installs Docker, prepares
+directories, disables host nginx/certbot), then trigger the deploy workflow.
+
 ## Prerequisites
 
 Ensure you have **Docker Compose V2** installed.
