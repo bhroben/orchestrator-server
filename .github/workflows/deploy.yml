@@ -106,7 +106,9 @@ jobs:
               sudo systemctl disable --now certbot.timer || true
             fi
 
-            echo "$GHCR_PAT" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+            if ! echo "$GHCR_PAT" | docker login ghcr.io -u "$GHCR_USER" --password-stdin; then
+              echo "WARNING: docker login to ghcr.io failed; continuing (images must be public)"
+            fi
             docker compose pull
             docker compose up -d --remove-orphans --pull always
 
